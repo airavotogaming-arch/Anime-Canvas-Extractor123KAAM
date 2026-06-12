@@ -71,43 +71,79 @@ a,button,[onclick]{pointer-events:all!important}
 })();
 </script>`;
 
-// Injected when proxy is called with &hideChrome=1 — strips all page UI and makes the
-// <video> element fill the entire viewport. Used for CDN player pages (e.g. streaming.php).
-// CSS alone is not enough: JW Player sets inline styles and transform on ancestors (which
-// breaks position:fixed), so JS uses setProperty(...,'important') — the only way to beat
-// both high-specificity stylesheets AND inline styles set by the player.
-// Injected when proxy is called with &hideChrome=1.
-// CSS-only: hides site navigation/header/footer without touching the video player.
-// The streaming.php page renders the player via player2.js (JavaScript-driven),
-// so any JS that tries to find and fullscreen <video> runs before the player exists
-// and breaks things. We hide only the known GoGo site-chrome CSS selectors and let
-// the player render naturally inside our <iframe> which already fills the player area.
+// Injected when proxy is called with &hideChrome=1 — strips all page UI and forces the
+// <video> element to fill the entire viewport.
+// Problem: JW Player (used by GoGo CDN pages) creates the <video> element dynamically via
+// player2.js AND sets inline width/height styles on it and its ancestors. CSS !important
+// CAN beat inline styles, but only if the selector specificity is high enough. We also run
+// a MutationObserver so we catch the video element the moment JW Player inserts it into the
+// DOM and call setProperty(..., 'important') on it directly — the only reliable way to
+// override JW Player's own JS-driven inline style mutations.
 const CDN_VIDEO_FULLSCREEN = `<style>
-html,body{margin:0!important;padding:0!important;background:#000!important;}
-/* Hide GoGoAnime site navigation, header, footer — but leave the player alone */
-header,footer,nav,.header,.footer,.nav,.menu,.preheader,.topbar,
-[id="header"],[id="footer"],[id="nav"],[id="navigation"],
-[id="menu"],[id="top-bar"],[id="preheader"],
-[class*="-header"],[class*="-footer"],[class*="-nav"],
-[class*="header-"],[class*="footer-"],[class*="nav-"],
-.site-header,.site-footer,.site-nav,.top-bar,.navigation,
-.anime_info,.anime_info_body,.recent-release,
-.right-side,.left-side,aside{
-  display:none!important;
-}
-/* Let the player container fill available space */
-#player,#main-wrapper,#content,.content-wrapper,.player-wrap,.play-video{
+html,body{margin:0!important;padding:0!important;background:#000!important;
+  width:100%!important;height:100%!important;overflow:hidden!important;}
+/* Force the video element itself to fill the full viewport */
+video{
+  position:fixed!important;top:0!important;left:0!important;
   width:100vw!important;height:100vh!important;
   max-width:none!important;max-height:none!important;
-  margin:0!important;padding:0!important;
+  z-index:2147483646!important;border:0!important;
+  object-fit:contain!important;background:#000!important;
 }
-/* Make the player iframe/video fill its container */
-#player iframe,#player video,#content iframe,#content video,
-.player-wrap iframe,.player-wrap video{
-  width:100%!important;height:100%!important;
-  display:block!important;
+/* JW Player wrappers and common CDN player containers */
+#player,.jw-wrapper,.jw-media,.jw-container,.jw-stretch-uniform,.jw-aspect,
+#main-wrapper,#wrapper,#content,.content-wrapper,.player-wrap,.play-video,
+[id*="player"],[class*="jw-"]{
+  width:100vw!important;height:100vh!important;max-width:none!important;
+  max-height:none!important;margin:0!important;padding:0!important;
+  position:fixed!important;top:0!important;left:0!important;
+  z-index:2147483640!important;
 }
-</style>`;
+/* Hide site chrome */
+header,footer,nav,.header,.footer,.nav,.menu,.preheader,.topbar,
+.site-header,.site-footer,.site-nav,.top-bar,.navigation,
+.anime_info,.anime_info_body,.recent-release,.right-side,.left-side,aside{
+  display:none!important;
+}
+</style>
+<script>
+(function(){
+  function forceFullscreen(el){
+    if(!el||el._naForced)return;
+    el._naForced=true;
+    var props={
+      position:'fixed',top:'0',left:'0',
+      width:'100vw',height:'100vh',
+      'max-width':'none','max-height':'none',
+      'z-index':'2147483646',border:'none',
+      'object-fit':'contain',background:'#000'
+    };
+    Object.keys(props).forEach(function(k){
+      try{el.style.setProperty(k,props[k],'important');}catch(e){}
+    });
+  }
+  function scanVideos(){
+    document.querySelectorAll('video').forEach(forceFullscreen);
+  }
+  var mo=new MutationObserver(function(mutations){
+    mutations.forEach(function(m){
+      m.addedNodes.forEach(function(n){
+        if(n.nodeType!==1)return;
+        if(n.tagName==='VIDEO'){forceFullscreen(n);}
+        if(n.querySelectorAll){n.querySelectorAll('video').forEach(forceFullscreen);}
+      });
+    });
+    scanVideos();
+  });
+  function start(){
+    try{mo.observe(document.documentElement||document.body,{childList:true,subtree:true});}catch(e){}
+    scanVideos();
+    [200,500,1000,2000,4000].forEach(function(d){setTimeout(scanVideos,d);});
+  }
+  if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',start);}
+  else{start();}
+})();
+</script>`;
 
 // Injected into ALL proxied HTML pages — bridges <video> events/commands via postMessage
 // so our custom player controls can drive any CDN video player we proxy.
