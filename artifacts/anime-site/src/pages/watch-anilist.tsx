@@ -381,10 +381,22 @@ export default function WatchAniList() {
   const sendCmd = (cmd: Record<string, unknown>) => {
     iframeRef.current?.contentWindow?.postMessage(cmd, "*");
   };
-  const togglePlay = () => sendCmd({ na_cmd: "toggle" });
+  // Optimistic toggle: flip icon immediately, bridge will confirm via next state message
+  const togglePlay = () => {
+    setVideoState((prev) => ({ ...prev, paused: !prev.paused }));
+    sendCmd({ na_cmd: "toggle" });
+  };
   const skip10Back = () => sendCmd({ na_cmd: "skip", delta: -10 });
   const skip10Fwd = () => sendCmd({ na_cmd: "skip", delta: 10 });
   const seekTo = (time: number) => sendCmd({ na_cmd: "seek", time });
+
+  // Periodic sync: query the bridge every 2 s so videoState stays accurate
+  useEffect(() => {
+    if (server !== "GOGO" || !cdnUrl) return;
+    const id = setInterval(() => sendCmd({ na_cmd: "query" }), 2000);
+    return () => clearInterval(id);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [server, cdnUrl]);
 
   const native = anime?.title.native ?? "";
   const cover = anime?.coverImage.extraLarge || anime?.coverImage.large || "";
