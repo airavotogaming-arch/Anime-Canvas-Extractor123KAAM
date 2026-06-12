@@ -4,6 +4,7 @@ import {
   ArrowLeft, Search, Grid3X3, List, Play, Pause, SkipForward, SkipBack,
   RotateCcw, RotateCw, Scissors, Bookmark, BookmarkCheck, ChevronDown,
   MessageSquare, ThumbsUp, ThumbsDown, CornerDownRight, Eye,
+  Volume2, VolumeX, Maximize, Minimize,
 } from "lucide-react";
 import { useWatchlist } from "@/hooks/useWatchlist";
 import { useWatchProgress } from "@/hooks/useWatchProgress";
@@ -173,7 +174,11 @@ export default function WatchAniList() {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [cdnUrl, setCdnUrl] = useState<string | null>(null);
   const [cdnLoading, setCdnLoading] = useState(false);
-  const [videoState, setVideoState] = useState({ paused: true, time: 0, duration: 0, buffered: 0 });
+  const [videoState, setVideoState] = useState({ paused: true, time: 0, duration: 0, buffered: 0, volume: 1, muted: false });
+  const [showControls, setShowControls] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const playerContainerRef = useRef<HTMLDivElement>(null);
 
   const HD_SERVERS = ["vidsrc.to", "vidsrc.xyz", "vidsrc.icu"] as const;
   const totalHd = HD_SERVERS.length;
@@ -371,6 +376,8 @@ export default function WatchAniList() {
         time: evt.data.time ?? 0,
         duration: evt.data.duration ?? 0,
         buffered: evt.data.buffered ?? 0,
+        volume: evt.data.volume ?? 1,
+        muted: evt.data.muted ?? false,
       });
     };
     window.addEventListener("message", handler);
@@ -390,6 +397,34 @@ export default function WatchAniList() {
   const skip10Fwd = () => sendCmd({ na_cmd: "skip", delta: 10 });
   const seekTo = (time: number) => sendCmd({ na_cmd: "seek", time });
 
+  const fmtTime = (s: number) => {
+    const m = Math.floor(s / 60);
+    const sec = Math.floor(s % 60);
+    return `${m}:${sec.toString().padStart(2, "0")}`;
+  };
+  const resetControlsTimer = () => {
+    setShowControls(true);
+    if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
+    controlsTimerRef.current = setTimeout(() => setShowControls(false), 3000);
+  };
+  const handleVolumeChange = (vol: number) => {
+    setVideoState((prev) => ({ ...prev, volume: vol, muted: vol === 0 }));
+    sendCmd({ na_cmd: "volume", vol });
+  };
+  const toggleMute = () => {
+    setVideoState((prev) => ({ ...prev, muted: !prev.muted }));
+    sendCmd({ na_cmd: "mute" });
+  };
+  const handleFullscreen = () => {
+    const el = playerContainerRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      el.requestFullscreen().catch(() => {});
+    }
+  };
+
   // Periodic sync: query the bridge every 2 s so videoState stays accurate
   useEffect(() => {
     if (server !== "GOGO" || !cdnUrl) return;
@@ -397,6 +432,21 @@ export default function WatchAniList() {
     return () => clearInterval(id);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [server, cdnUrl]);
+
+  // Always show controls when paused
+  useEffect(() => {
+    if (videoState.paused) {
+      setShowControls(true);
+      if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
+    }
+  }, [videoState.paused]);
+
+  // Track fullscreen state changes
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
 
   const native = anime?.title.native ?? "";
   const cover = anime?.coverImage.extraLarge || anime?.coverImage.large || "";
@@ -555,7 +605,7 @@ export default function WatchAniList() {
         {/* ── CENTER: Player + controls ── */}
         <div className="flex-1 min-w-0 flex flex-col">
           {/* Player */}
-          <div className="w-full aspect-video bg-black relative overflow-hidden">
+          <div ref={playerContainerRef} className="w-full aspect-video bg-black relative overflow-hidden">
             {anime ? (
               <>
                 <iframe
@@ -616,6 +666,97 @@ export default function WatchAniList() {
                     }, 200);
                   }}
                 />
+
+                {/* ── Custom cinematic controls overlay ── */}
+                {server === "GOGO" && cdnUrl && videoState.duration > 0 && (
+                  <div
+                    className={`absolute inset-0 z-20 select-none ${showControls ? "cursor-default" : "cursor-none"}`}
+                    onMouseMove={resetControlsTimer}
+                    onMouseLeave={() => { if (!videoState.paused) setShowControls(false); }}
+                    onClick={togglePlay}
+                  >
+                    {/* Gradient overlays */}
+                    <div className={`absolute inset-0 pointer-events-none transition-opacity duration-300 ${showControls ? "opacity-100" : "opacity-0"}`}>
+                      <div className="absolute top-0 left-0 right-0 h-24 bg-gradient-to-b from-black/60 to-transparent" />
+                      <div className="absolute bottom-0 left-0 right-0 h-52 bg-gradient-to-t from-black/90 to-transparent" />
+                    </div>
+
+                    {/* Controls panel */}
+                    <div
+                      className={`absolute bottom-0 left-0 right-0 px-4 pb-4 transition-opacity duration-300 ${showControls ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"}`}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {/* Seek bar */}
+                      <div
+                        className="relative h-1 mb-3 bg-white/20 cursor-pointer group/sb rounded-full hover:h-[5px] transition-all duration-150"
+                        onClick={(e) => {
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          seekTo(((e.clientX - rect.left) / rect.width) * videoState.duration);
+                        }}
+                      >
+                        <div className="absolute inset-y-0 left-0 bg-white/30 rounded-full"
+                          style={{ width: `${Math.min(100, videoState.duration ? (videoState.buffered / videoState.duration) * 100 : 0)}%` }} />
+                        <div className="absolute inset-y-0 left-0 bg-orange-500 rounded-full"
+                          style={{ width: `${Math.min(100, videoState.duration ? (videoState.time / videoState.duration) * 100 : 0)}%` }} />
+                        <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-orange-500 opacity-0 group-hover/sb:opacity-100 transition-opacity shadow"
+                          style={{ left: `${Math.min(100, videoState.duration ? (videoState.time / videoState.duration) * 100 : 0)}%` }} />
+                      </div>
+
+                      {/* Controls row */}
+                      <div className="flex items-center justify-between">
+                        {/* Left side */}
+                        <div className="flex items-center gap-3">
+                          <button onClick={togglePlay} className="text-white hover:scale-110 transition-transform" title={videoState.paused ? "Play" : "Pause"}>
+                            {videoState.paused ? <Play className="w-6 h-6 fill-current" /> : <Pause className="w-6 h-6 fill-current" />}
+                          </button>
+                          <button onClick={skip10Back} className="text-white/70 hover:text-white transition-colors" title="-10s">
+                            <RotateCcw className="w-4 h-4" />
+                          </button>
+                          <button onClick={skip10Fwd} className="text-white/70 hover:text-white transition-colors" title="+10s">
+                            <RotateCw className="w-4 h-4" />
+                          </button>
+                          <div className="flex items-center gap-1.5 group/vol">
+                            <button onClick={toggleMute} className="text-white/70 hover:text-white transition-colors" title="Toggle mute">
+                              {(videoState.muted || videoState.volume === 0)
+                                ? <VolumeX className="w-4 h-4" />
+                                : <Volume2 className="w-4 h-4" />}
+                            </button>
+                            <input
+                              type="range" min={0} max={1} step={0.05}
+                              value={videoState.muted ? 0 : videoState.volume}
+                              onChange={(e) => handleVolumeChange(parseFloat(e.target.value))}
+                              className="w-0 group-hover/vol:w-20 opacity-0 group-hover/vol:opacity-100 transition-all duration-300 accent-orange-500 cursor-pointer"
+                            />
+                          </div>
+                          <span className="text-[11px] font-mono text-white/80 tabular-nums tracking-wide">
+                            {fmtTime(videoState.time)} / {fmtTime(videoState.duration)}
+                          </span>
+                        </div>
+                        {/* Right side */}
+                        <div className="flex items-center gap-2">
+                          {currentEp > 1 && (
+                            <Link href={`/watch/al/${animeId}/${currentEp - 1}`}>
+                              <button className="text-white/70 hover:text-white transition-colors" title="Previous episode" onClick={(e) => e.stopPropagation()}>
+                                <SkipBack className="w-4 h-4" />
+                              </button>
+                            </Link>
+                          )}
+                          {(totalEps === 0 || currentEp < totalEps) && (
+                            <Link href={`/watch/al/${animeId}/${currentEp + 1}`}>
+                              <button className="text-white/70 hover:text-white transition-colors" title="Next episode" onClick={(e) => e.stopPropagation()}>
+                                <SkipForward className="w-4 h-4" />
+                              </button>
+                            </Link>
+                          )}
+                          <button onClick={handleFullscreen} className="text-white/70 hover:text-white transition-colors" title="Fullscreen">
+                            {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {(!iframeLoaded || allServersFailed) && (
                   <div
                     className="absolute inset-0 z-10 flex flex-col items-center justify-center"
@@ -701,37 +842,9 @@ export default function WatchAniList() {
             If the episode is not working, please try a different server below.
           </div>
 
-          {/* Seek bar — shown when GOGO has bridged video state */}
-          {server === "GOGO" && videoState.duration > 0 && (
-            <div
-              className="relative h-1 bg-white/10 cursor-pointer group"
-              onClick={(e) => {
-                const rect = e.currentTarget.getBoundingClientRect();
-                seekTo(((e.clientX - rect.left) / rect.width) * videoState.duration);
-              }}
-            >
-              {/* Buffered */}
-              <div
-                className="absolute inset-y-0 left-0 bg-white/20"
-                style={{ width: `${Math.min(100, (videoState.buffered / videoState.duration) * 100)}%` }}
-              />
-              {/* Played */}
-              <div
-                className="absolute inset-y-0 left-0 bg-orange-500"
-                style={{ width: `${Math.min(100, (videoState.time / videoState.duration) * 100)}%` }}
-              />
-              {/* Scrub thumb */}
-              <div
-                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-orange-500 opacity-0 group-hover:opacity-100 transition-opacity shadow-lg"
-                style={{ left: `${Math.min(100, (videoState.time / videoState.duration) * 100)}%` }}
-              />
-            </div>
-          )}
-
           {/* Player control bar */}
           <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/5">
             <div className="flex items-center gap-1.5">
-              {/* Prev episode */}
               {currentEp > 1 && (
                 <Link href={`/watch/al/${animeId}/${currentEp - 1}`}>
                   <button className="p-1.5 hover:bg-white/10 rounded transition-colors" title="Previous episode">
@@ -739,51 +852,11 @@ export default function WatchAniList() {
                   </button>
                 </Link>
               )}
-
-              {/* Rewind 10 s — only when bridge is confirmed active (duration > 0) */}
-              {server === "GOGO" && cdnUrl && videoState.duration > 0 && (
-                <button
-                  onClick={skip10Back}
-                  className="p-1.5 hover:bg-white/10 rounded transition-colors flex items-center gap-0.5"
-                  title="-10 seconds"
-                >
-                  <RotateCcw className="w-3.5 h-3.5 text-white/50 hover:text-white" />
-                  <span className="text-[8px] font-mono text-white/30">10</span>
+              <Link href={`/watch/al/${animeId}/${currentEp}`}>
+                <button className="p-1.5 hover:bg-white/10 rounded transition-colors" title="Reload episode">
+                  <Play className="w-4 h-4 text-white/50 hover:text-white fill-current" />
                 </button>
-              )}
-
-              {/* Play / Pause — functional only when bridge is confirmed active */}
-              {server === "GOGO" && cdnUrl && videoState.duration > 0 ? (
-                <button
-                  onClick={togglePlay}
-                  className="p-1.5 hover:bg-white/10 rounded transition-colors"
-                  title={videoState.paused ? "Play" : "Pause"}
-                >
-                  {videoState.paused
-                    ? <Play className="w-4 h-4 text-white fill-current" />
-                    : <Pause className="w-4 h-4 text-white" />}
-                </button>
-              ) : (
-                <Link href={`/watch/al/${animeId}/${currentEp}`}>
-                  <button className="p-1.5 hover:bg-white/10 rounded transition-colors">
-                    <Play className="w-4 h-4 text-white/50 hover:text-white fill-current" />
-                  </button>
-                </Link>
-              )}
-
-              {/* Forward 10 s — only when bridge is confirmed active */}
-              {server === "GOGO" && cdnUrl && videoState.duration > 0 && (
-                <button
-                  onClick={skip10Fwd}
-                  className="p-1.5 hover:bg-white/10 rounded transition-colors flex items-center gap-0.5"
-                  title="+10 seconds"
-                >
-                  <RotateCw className="w-3.5 h-3.5 text-white/50 hover:text-white" />
-                  <span className="text-[8px] font-mono text-white/30">10</span>
-                </button>
-              )}
-
-              {/* Next episode */}
+              </Link>
               {(totalEps === 0 || currentEp < totalEps) && (
                 <Link href={`/watch/al/${animeId}/${currentEp + 1}`}>
                   <button className="p-1.5 hover:bg-white/10 rounded transition-colors" title="Next episode">
@@ -791,21 +864,6 @@ export default function WatchAniList() {
                   </button>
                 </Link>
               )}
-
-              {/* Time display */}
-              {server === "GOGO" && videoState.duration > 0 && (
-                <span className="ml-1 text-[10px] font-mono text-white/30 tabular-nums">
-                  {(() => {
-                    const fmt = (s: number) => {
-                      const m = Math.floor(s / 60);
-                      const sec = Math.floor(s % 60);
-                      return `${m}:${sec.toString().padStart(2, "0")}`;
-                    };
-                    return `${fmt(videoState.time)} / ${fmt(videoState.duration)}`;
-                  })()}
-                </span>
-              )}
-
               <button className="p-1.5 hover:bg-white/10 rounded transition-colors ml-1">
                 <Scissors className="w-4 h-4 text-white/30" />
               </button>

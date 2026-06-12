@@ -105,6 +105,13 @@ header,footer,nav,.header,.footer,.nav,.menu,.preheader,.topbar,
 .anime_info,.anime_info_body,.recent-release,.right-side,.left-side,aside{
   display:none!important;
 }
+/* Hide JW Player native controls — replaced by our custom overlay */
+.jw-controls,.jw-controlbar,.jw-display-icon-container,
+.jw-controls-backdrop,.jw-settings-menu,.jw-nextup-container,.jw-dock{
+  display:none!important;
+  opacity:0!important;
+  pointer-events:none!important;
+}
 </style>
 <script>
 (function(){
@@ -203,6 +210,7 @@ const VIDEO_CONTROL_BRIDGE = `<script>
         time:v.currentTime||0,
         duration:v.duration||0,
         volume:v.volume,
+        muted:v.muted,
         buffered:v.buffered.length?v.buffered.end(v.buffered.length-1):0
       },'*');}catch(e){}
     }
@@ -222,10 +230,11 @@ const VIDEO_CONTROL_BRIDGE = `<script>
       case'toggle': if(v.paused){try{v.play();}catch(ex){}}else{v.pause();}break;
       case'seek':   if(isFinite(c.time))v.currentTime=c.time;break;
       case'skip':   if(isFinite(c.delta))v.currentTime=Math.max(0,v.currentTime+c.delta);break;
-      case'volume': if(isFinite(c.vol))v.volume=Math.max(0,Math.min(1,c.vol));break;
+      case'mute':   v.muted=!v.muted;break;
+      case'volume': if(isFinite(c.vol)){v.volume=Math.max(0,Math.min(1,c.vol));v.muted=c.vol===0;}break;
       case'query':
         try{window.parent.postMessage({type:'na_video_state',paused:v.paused,ended:v.ended,
-          time:v.currentTime||0,duration:v.duration||0,volume:v.volume,
+          time:v.currentTime||0,duration:v.duration||0,volume:v.volume,muted:v.muted,
           buffered:v.buffered.length?v.buffered.end(v.buffered.length-1):0},'*');}catch(ex){}
         break;
     }
