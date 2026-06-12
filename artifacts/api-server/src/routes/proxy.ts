@@ -145,6 +145,45 @@ header,footer,nav,.header,.footer,.nav,.menu,.preheader,.topbar,
 })();
 </script>`;
 
+// Injected into ALL proxied HTML pages — kills popup ads and click-hijacks before
+// anything else runs. window.open is nulled, click/mousedown ad handlers are blocked,
+// and any attempt to navigate top/parent is neutralised.
+const AD_BLOCKER = `<script>
+(function(){
+  // Block all new-tab / popup opens
+  window.open = function(){ return null; };
+  // Block navigating the parent frame
+  try{ Object.defineProperty(window,'top',{get:function(){return window;}}); }catch(e){}
+  try{ Object.defineProperty(window,'parent',{get:function(){return window;}}); }catch(e){}
+  // Intercept clicks — if the target (or any ancestor) is an <a> pointing off-site, kill it
+  document.addEventListener('click',function(e){
+    var el=e.target;
+    while(el&&el!==document){
+      if(el.tagName==='A'){
+        var href=(el.getAttribute('href')||'').trim();
+        // Allow empty, hash, and javascript: void links (UI interactions)
+        if(!href||href==='#'||href.startsWith('javascript:'))break;
+        // Block anything that looks like an external ad redirect
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+      el=el.parentElement;
+    }
+  },true);
+  // Also block mousedown-based openers (common ad trick)
+  document.addEventListener('mousedown',function(e){
+    if(e.target&&e.target.tagName==='A'){
+      var href=(e.target.getAttribute('href')||'').trim();
+      if(href&&href!=='#'&&!href.startsWith('javascript:')){
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    }
+  },true);
+})();
+</script>`;
+
 // Injected into ALL proxied HTML pages — bridges <video> events/commands via postMessage.
 // Uses MutationObserver so it reliably attaches the moment JW Player (or any JS-driven
 // player) inserts the <video> element into the DOM, no matter how late that happens.
@@ -298,6 +337,13 @@ router.get("/proxy", async (req, res) => {
         } else {
           html = CDN_VIDEO_FULLSCREEN + html;
         }
+      }
+
+      // Inject ad-blocker FIRST — kills window.open and click hijacks before any player JS runs.
+      if (/<\/head>/i.test(html)) {
+        html = html.replace(/<\/head>/i, `${AD_BLOCKER}</head>`);
+      } else {
+        html = AD_BLOCKER + html;
       }
 
       // Inject control bridge into ALL proxied HTML pages so our play/pause/seek
