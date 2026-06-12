@@ -728,8 +728,8 @@ export default function WatchAniList() {
                 </Link>
               )}
 
-              {/* Rewind 10 s — only when our bridge is active */}
-              {server === "GOGO" && cdnUrl && (
+              {/* Rewind 10 s — only when bridge is confirmed active (duration > 0) */}
+              {server === "GOGO" && cdnUrl && videoState.duration > 0 && (
                 <button
                   onClick={skip10Back}
                   className="p-1.5 hover:bg-white/10 rounded transition-colors flex items-center gap-0.5"
@@ -740,8 +740,8 @@ export default function WatchAniList() {
                 </button>
               )}
 
-              {/* Play / Pause */}
-              {server === "GOGO" && cdnUrl ? (
+              {/* Play / Pause — functional only when bridge is confirmed active */}
+              {server === "GOGO" && cdnUrl && videoState.duration > 0 ? (
                 <button
                   onClick={togglePlay}
                   className="p-1.5 hover:bg-white/10 rounded transition-colors"
@@ -759,8 +759,8 @@ export default function WatchAniList() {
                 </Link>
               )}
 
-              {/* Forward 10 s — only when our bridge is active */}
-              {server === "GOGO" && cdnUrl && (
+              {/* Forward 10 s — only when bridge is confirmed active */}
+              {server === "GOGO" && cdnUrl && videoState.duration > 0 && (
                 <button
                   onClick={skip10Fwd}
                   className="p-1.5 hover:bg-white/10 rounded transition-colors flex items-center gap-0.5"

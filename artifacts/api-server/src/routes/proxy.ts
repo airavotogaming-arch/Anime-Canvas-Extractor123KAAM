@@ -145,16 +145,17 @@ header,footer,nav,.header,.footer,.nav,.menu,.preheader,.topbar,
 })();
 </script>`;
 
-// Injected into ALL proxied HTML pages — bridges <video> events/commands via postMessage
-// so our custom player controls can drive any CDN video player we proxy.
+// Injected into ALL proxied HTML pages — bridges <video> events/commands via postMessage.
+// Uses MutationObserver so it reliably attaches the moment JW Player (or any JS-driven
+// player) inserts the <video> element into the DOM, no matter how late that happens.
+// Also keeps polling as a fallback for players that replace the element after initial load.
 const VIDEO_CONTROL_BRIDGE = `<script>
 (function(){
-  var _b=false;
-  function init(){
-    if(_b)return;
-    var v=document.querySelector('video');
-    if(!v){return;}
-    _b=true;
+  var _v=null;
+
+  function attach(v){
+    if(!v||v===_v)return;
+    _v=v;
     function send(){
       try{window.parent.postMessage({
         type:'na_video_state',
@@ -169,23 +170,54 @@ const VIDEO_CONTROL_BRIDGE = `<script>
     ['play','pause','ended','timeupdate','loadedmetadata','volumechange','seeking'].forEach(function(n){
       v.addEventListener(n,send);
     });
-    window.addEventListener('message',function(e){
-      if(!e.data||!e.data.na_cmd)return;
-      var c=e.data;
-      switch(c.na_cmd){
-        case'play':try{v.play();}catch(e){}break;
-        case'pause':v.pause();break;
-        case'toggle':if(v.paused){try{v.play();}catch(e){}}else{v.pause();}break;
-        case'seek':if(isFinite(c.time))v.currentTime=c.time;break;
-        case'skip':if(isFinite(c.delta))v.currentTime=Math.max(0,v.currentTime+c.delta);break;
-        case'volume':if(isFinite(c.vol))v.volume=Math.max(0,Math.min(1,c.vol));break;
-        case'query':send();break;
-      }
-    });
     send();
   }
-  [0,300,800,1500,3000,5000].forEach(function(d){setTimeout(init,d);});
-  document.addEventListener('DOMContentLoaded',function(){[0,300,800].forEach(function(d){setTimeout(init,d);});});
+
+  // Single message listener — always uses the latest attached video element
+  window.addEventListener('message',function(e){
+    if(!e.data||!e.data.na_cmd||!_v)return;
+    var v=_v,c=e.data;
+    switch(c.na_cmd){
+      case'play':   try{v.play();}catch(ex){}break;
+      case'pause':  v.pause();break;
+      case'toggle': if(v.paused){try{v.play();}catch(ex){}}else{v.pause();}break;
+      case'seek':   if(isFinite(c.time))v.currentTime=c.time;break;
+      case'skip':   if(isFinite(c.delta))v.currentTime=Math.max(0,v.currentTime+c.delta);break;
+      case'volume': if(isFinite(c.vol))v.volume=Math.max(0,Math.min(1,c.vol));break;
+      case'query':
+        try{window.parent.postMessage({type:'na_video_state',paused:v.paused,ended:v.ended,
+          time:v.currentTime||0,duration:v.duration||0,volume:v.volume,
+          buffered:v.buffered.length?v.buffered.end(v.buffered.length-1):0},'*');}catch(ex){}
+        break;
+    }
+  });
+
+  function scan(){
+    var v=document.querySelector('video');
+    if(v&&v!==_v)attach(v);
+  }
+
+  // MutationObserver: attach the instant JW Player inserts the <video> element
+  var mo=new MutationObserver(function(muts){
+    muts.forEach(function(m){
+      m.addedNodes.forEach(function(n){
+        if(n.nodeType!==1)return;
+        if(n.tagName==='VIDEO')attach(n);
+        else if(n.querySelectorAll){var v=n.querySelector('video');if(v)attach(v);}
+      });
+    });
+    scan();
+  });
+
+  function start(){
+    try{mo.observe(document.documentElement||document.body,{childList:true,subtree:true});}catch(e){}
+    scan();
+    // Fallback polling: covers slow loaders and players that swap the element
+    [300,800,1500,3000,5000,8000,12000].forEach(function(d){setTimeout(scan,d);});
+  }
+
+  if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',start);}
+  else{start();}
 })();
 </script>`;
 
