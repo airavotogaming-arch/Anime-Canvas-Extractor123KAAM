@@ -425,13 +425,13 @@ export default function WatchAniList() {
     }
   };
 
-  // Periodic sync: query the bridge every 2 s so videoState stays accurate
+  // Periodic sync: query the bridge every 2 s so videoState stays accurate for ANY server
   useEffect(() => {
-    if (server !== "GOGO" || !cdnUrl) return;
+    if (!iframeLoaded) return;
     const id = setInterval(() => sendCmd({ na_cmd: "query" }), 2000);
     return () => clearInterval(id);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [server, cdnUrl]);
+  }, [iframeLoaded]);
 
   // Always show controls when paused
   useEffect(() => {
@@ -668,12 +668,13 @@ export default function WatchAniList() {
                 />
 
                 {/* ── Custom cinematic controls overlay ── */}
-                {server === "GOGO" && cdnUrl && videoState.duration > 0 && (
+                {videoState.duration > 0 && (
                   <div
                     className={`absolute inset-0 z-20 select-none ${showControls ? "cursor-default" : "cursor-none"}`}
                     onMouseMove={resetControlsTimer}
                     onMouseLeave={() => { if (!videoState.paused) setShowControls(false); }}
                     onClick={togglePlay}
+                    onTouchEnd={(e) => { e.preventDefault(); togglePlay(); }}
                   >
                     {/* Gradient overlays */}
                     <div className={`absolute inset-0 pointer-events-none transition-opacity duration-300 ${showControls ? "opacity-100" : "opacity-0"}`}>

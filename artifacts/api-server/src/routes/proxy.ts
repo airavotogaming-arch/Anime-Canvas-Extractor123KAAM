@@ -379,10 +379,23 @@ router.get("/proxy", async (req, res) => {
         }
       );
 
-      // If upstream returned an error, inject a postMessage so the parent can
+      // If upstream returned an HTTP error, inject a postMessage so the parent can
       // immediately advance to the next fallback server without waiting.
       if (isError) {
         const notifyScript = ERROR_NOTIFY_SCRIPT.replace(/STATUS_CODE/g, String(upstream.status));
+        if (/<\/head>/i.test(html)) {
+          html = html.replace(/<\/head>/i, `${notifyScript}</head>`);
+        } else {
+          html = notifyScript + html;
+        }
+      }
+
+      // Detect soft-error pages: some embed providers return HTTP 200 but render an error
+      // message in the page body (e.g. "Missing parameters", "Video not found"). Detect
+      // these and fire the same proxy_error postMessage so the parent can auto-retry.
+      const SOFT_ERROR_RE = /missing\s+parameters|video\s+not\s+found|not\s+available|invalid\s+(request|id)|no\s+video|embed\s+not\s+found|source\s+not\s+found/i;
+      if (!isError && SOFT_ERROR_RE.test(html.slice(0, 8000))) {
+        const notifyScript = ERROR_NOTIFY_SCRIPT.replace(/STATUS_CODE/g, "404");
         if (/<\/head>/i.test(html)) {
           html = html.replace(/<\/head>/i, `${notifyScript}</head>`);
         } else {
